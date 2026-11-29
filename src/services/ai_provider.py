@@ -1,7 +1,11 @@
 """Gemini-first, OpenAI-fallback provider adapter for document JSON extraction."""
+import asyncio
 import base64
 import logging
-from typing import Callable
+import random
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Awaitable, Callable, TypeVar
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -9,6 +13,9 @@ from utils.settings import settings
 
 logger = logging.getLogger(__name__)
 _openai_client = None
+_MAX_OPENAI_RETRIES = 1
+_MAX_INLINE_RETRY_DELAY_SECONDS = 2.0
+_Result = TypeVar("_Result")
 
 
 def _openai_key() -> str:
@@ -16,9 +23,13 @@ def _openai_key() -> str:
 
 
 def _is_transient_provider_error(exc: Exception) -> bool:
-    status = getattr(exc, "status_code", None)
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
     response = getattr(exc, "response", None)
-    status = status or getattr(response, "status_code", None)
+    status = status or getattr(response, "status_code", None) or getattr(exc, "code", None)
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        status = None
     if status in {408, 429, 500, 502, 503, 504}:
         return True
     message = str(exc).lower()
@@ -27,6 +38,76 @@ def _is_transient_provider_error(exc: Exception) -> bool:
         "temporarily unavailable", "service unavailable", "deadline exceeded",
         "timed out", "timeout", "overloaded", "high demand", "at capacity", "try again later",
     ))
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    """Read a provider Retry-After hint, including HTTP-date form."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    raw = headers.get("retry-after") if headers else None
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(str(raw))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            # A server supplied a delay we cannot safely interpret. Defer to
+            # the caller instead of retrying earlier than the server requested.
+            return float("inf")
+
+
+def _should_retry_openai(exc: Exception) -> bool:
+    if not _is_transient_provider_error(exc):
+        return False
+    message = str(exc).lower()
+    code = str(getattr(exc, "code", "") or "").lower()
+    if any(token in f"{code} {message}" for token in (
+        "insufficient_quota", "billing_hard_limit", "credit_balance_exhausted",
+        "billing", "payment required", "invalid_api_key",
+    )):
+        return False
+    retry_after = _retry_after_seconds(exc)
+    # A short server hint is honored. Long waits belong in a queued job or a
+    # user-visible retry, not an open HTTP request.
+    return retry_after is None or retry_after <= _MAX_INLINE_RETRY_DELAY_SECONDS
+
+
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    retry_after = _retry_after_seconds(exc)
+    if retry_after is not None:
+        return retry_after + random.uniform(0.05, 0.2)
+    return min(1.5, 0.4 * (2 ** attempt)) + random.uniform(0.05, 0.25)
+
+
+async def _openai_request_with_retry(request: Callable[[], Awaitable[_Result]]) -> _Result:
+    for attempt in range(_MAX_OPENAI_RETRIES + 1):
+        try:
+            return await request()
+        except Exception as exc:
+            if attempt >= _MAX_OPENAI_RETRIES or not _should_retry_openai(exc):
+                raise
+            delay = _retry_delay(exc, attempt)
+            logger.warning("OpenAI request temporarily failed; retrying once after %.2fs.", delay)
+            await asyncio.sleep(delay)
+
+
+def _openai_sync_request_with_retry(request: Callable[[], _Result]) -> _Result:
+    import time
+
+    for attempt in range(_MAX_OPENAI_RETRIES + 1):
+        try:
+            return request()
+        except Exception as exc:
+            if attempt >= _MAX_OPENAI_RETRIES or not _should_retry_openai(exc):
+                raise
+            delay = _retry_delay(exc, attempt)
+            logger.warning("OpenAI report request temporarily failed; retrying once after %.2fs.", delay)
+            time.sleep(delay)
 
 
 async def _get_openai_client():
@@ -52,12 +133,12 @@ async def _openai_json(prompt: str, files: list[tuple[str, bytes, str]]) -> str:
             content.append({"type": "input_image", "image_url": data_url, "detail": "high"})
         else:
             content.append({"type": "input_file", "filename": filename, "file_data": data_url})
-    response = await client.responses.create(
-        model=settings.OPENAI_MODEL,
-        input=[{"role": "user", "content": content}],
-        text={"format": {"type": "json_object"}},
-        store=False,
-    )
+    response = await _openai_request_with_retry(lambda: client.responses.create(
+            model=settings.OPENAI_MODEL,
+            input=[{"role": "user", "content": content}],
+            text={"format": {"type": "json_object"}},
+            store=False,
+        ))
     result = response.output_text
     if not result or not result.strip():
         raise RuntimeError("OpenAI returned an empty document extraction.")
@@ -115,12 +196,12 @@ def _openai_sync_json(prompt: str) -> str:
         raise RuntimeError("OpenAI provider is not configured. Set OPENAI_API_KEY.")
     from openai import OpenAI
     client = OpenAI(api_key=_openai_key(), timeout=75.0, max_retries=0)
-    response = client.responses.create(
-        model=settings.OPENAI_MODEL,
-        input=prompt,
-        text={"format": {"type": "json_object"}},
-        store=False,
-    )
+    response = _openai_sync_request_with_retry(lambda: client.responses.create(
+            model=settings.OPENAI_MODEL,
+            input=prompt,
+            text={"format": {"type": "json_object"}},
+            store=False,
+        ))
     if not response.output_text:
         raise RuntimeError("OpenAI returned an empty report response.")
     return response.output_text
