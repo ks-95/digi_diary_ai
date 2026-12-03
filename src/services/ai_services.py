@@ -2,8 +2,12 @@
 import json
 import os
 
-from google import genai
-from google.genai import types
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # pragma: no cover - offline stations omit cloud SDKs
+    genai = None
+    types = None
 
 from utils.settings import settings
 from schemas.dtos import ChargesheetStructuredData

@@ -3,14 +3,18 @@ services:
     name: digital-diary-demo-api
     runtime: docker
     plan: free
-    dockerfilePath: ./src/Dockerfile
-    dockerContext: ./src
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /health/live
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: DEPLOYMENT_MODE
+        value: DEMO_CLOUD
       - key: AUTO_INIT_DB
         value: "false"
+      - key: RUN_MIGRATIONS_ON_STARTUP
+        value: "true"
       - key: DB_SSL
         value: "true"
       - key: DB_POOL_SIZE
@@ -20,6 +24,10 @@ services:
       - key: DB_CONNECTION
         sync: false
       - key: JWT_SECRET_KEY
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: LICENSE_SIGNING_SECRET
         sync: false
       - key: CORS_ORIGINS
         sync: false

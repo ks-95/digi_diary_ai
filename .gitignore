@@ -35,6 +35,11 @@ frontend/build/
 frontend/.flutter-plugins
 frontend/.flutter-plugins-dependencies
 
+# React Web UI build & dependencies
+web_ui/node_modules/
+web_ui/dist/
+src/web_ui_dist/
+
 # Android / iOS local signing and build state
 frontend/android/local.properties
 frontend/android/key.properties

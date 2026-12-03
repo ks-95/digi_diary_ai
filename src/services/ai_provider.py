@@ -153,6 +153,10 @@ async def generate_document_json(
     force_openai: bool = False,
 ) -> tuple[str, str]:
     """Run preferred provider; in auto mode fail over only for transient Gemini failures."""
+    if (settings.DEPLOYMENT_MODE or "").strip().upper() == "STATION_OFFLINE":
+        raise RuntimeError(
+            "Cloud AI providers (Gemini/OpenAI) are hard-disabled in STATION_OFFLINE mode for confidentiality."
+        )
     mode = (settings.AI_PROVIDER or "auto").strip().lower()
     if force_openai or mode == "openai":
         return await _openai_json(prompt, files), "openai"
@@ -175,6 +179,10 @@ async def generate_document_json(
 
 def generate_text_sync_with_fallback(gemini_call: Callable[[], str], prompt: str) -> tuple[str, str]:
     """Synchronous counterpart used by existing thread-pooled report generation."""
+    if (settings.DEPLOYMENT_MODE or "").strip().upper() == "STATION_OFFLINE":
+        raise RuntimeError(
+            "Cloud AI providers (Gemini/OpenAI) are hard-disabled in STATION_OFFLINE mode for confidentiality."
+        )
     mode = (settings.AI_PROVIDER or "auto").strip().lower()
     if mode == "openai":
         return _openai_sync_json(prompt), "openai"

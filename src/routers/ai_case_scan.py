@@ -17,9 +17,13 @@ import docx as docx_lib
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-# Official Google GenAI SDK imports
-from google import genai
-from google.genai import types
+# Optional Google GenAI SDK imports (not required for STATION_OFFLINE)
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # pragma: no cover - offline stations omit cloud SDKs
+    genai = None
+    types = None
 
 from utils.db import get_db
 from utils.settings import settings

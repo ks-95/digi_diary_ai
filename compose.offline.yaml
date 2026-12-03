@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: digital_diary
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_station_db_password}
+    volumes:
+      - station_pgdata:/var/lib/postgresql/data
+    networks:
+      - station_internal
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - station_ollama_models:/root/.ollama
+    networks:
+      - station_internal
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - ollama
+    environment:
+      ENVIRONMENT: production
+      DEPLOYMENT_MODE: STATION_OFFLINE
+      AUTO_INIT_DB: "true"
+      RUN_MIGRATIONS_ON_STARTUP: "true"
+      DB_SSL: "false"
+      DB_CONNECTION: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-change_this_station_db_password}@postgres:5432/digital_diary
+      STORAGE_BACKEND: local
+      EVIDENCE_STORAGE_DIR: /app/storage/evidence
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-minicpm-v:latest}
+      AI_PROVIDER: ollama
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a 32+ char random secret in .env.offline}
+      LICENSE_SIGNING_SECRET: ${LICENSE_SIGNING_SECRET:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      BILLING_ENFORCED: ${BILLING_ENFORCED:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    ports:
+      - "8000:8000"
+    volumes:
+      - station_evidence:/app/storage/evidence
+      - station_docs:/app/generated_docs
+    networks:
+      - station_internal
+
+networks:
+  station_internal:
+
+volumes:
+  station_pgdata:
+  station_ollama_models:
+  station_evidence:
+  station_docs:

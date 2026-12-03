@@ -14,8 +14,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from pydantic import BaseModel
 from models.models import BillingWebhookEvent, UserSubscription
 from models.user import User
+from services.license_service import activate_station_license, get_active_station_license
 from utils.db import get_db
 from utils.security import get_current_user
 from utils.settings import settings
@@ -25,6 +27,10 @@ billing_router = APIRouter(prefix="/billing", tags=["Billing"])
 RAZORPAY_API = "https://api.razorpay.com/v1"
 OPEN_SUBSCRIPTION_STATES = ("created", "authenticated", "active", "pending", "halted", "paused", "resumed")
 VALID_SUBSCRIPTION_STATES = set(OPEN_SUBSCRIPTION_STATES) | {"cancelled", "completed", "expired"}
+
+
+class LicenseActivateRequest(BaseModel):
+    license_key: str
 
 
 def _provider_ready() -> None:
@@ -54,6 +60,10 @@ async def require_active_subscription(
 ) -> None:
     if not settings.BILLING_ENFORCED:
         return
+    # Offline signed station license satisfies subscription enforcement cleanly
+    station_lic = await get_active_station_license(db)
+    if station_lic is not None:
+        return
     user_id = _user_uuid(user)
     row = await db.scalar(
         select(UserSubscription.subscription_id)
@@ -63,7 +73,10 @@ async def require_active_subscription(
     if row is None:
         raise HTTPException(
             status_code=402,
-            detail={"code": "subscription_required", "message": "An active officer subscription is required."},
+            detail={
+                "code": "subscription_required",
+                "message": "An active officer subscription or offline station license is required.",
+            },
         )
 @billing_router.post("/subscribe")
 async def create_subscription(
@@ -143,6 +156,19 @@ async def my_subscription(
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
+    station_lic = await get_active_station_license(db)
+    if station_lic:
+        return {
+            "provider": "offline_station_license",
+            "subscription_id": str(station_lic.license_id),
+            "plan_id": station_lic.plan_tier,
+            "station_name": station_lic.station_name,
+            "max_officers": station_lic.max_officers,
+            "status": "active",
+            "active": True,
+            "period_start": station_lic.activated_at.isoformat() if station_lic.activated_at else None,
+            "period_end": station_lic.expires_at.isoformat() if station_lic.expires_at else None,
+        }
     user_id = _user_uuid(user)
     row = await db.scalar(
         select(UserSubscription)
@@ -160,6 +186,46 @@ async def my_subscription(
         "active": row.status == "active",
         "period_start": row.period_start.isoformat() if row.period_start else None,
         "period_end": row.period_end.isoformat() if row.period_end else None,
+    }
+
+
+@billing_router.get("/license/status")
+async def station_license_status(
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    lic = await get_active_station_license(db)
+    if not lic:
+        return {"active": False, "billing_enforced": settings.BILLING_ENFORCED}
+    return {
+        "active": True,
+        "billing_enforced": settings.BILLING_ENFORCED,
+        "station_name": lic.station_name,
+        "district": lic.district,
+        "plan_tier": lic.plan_tier,
+        "max_officers": lic.max_officers,
+        "expires_at": lic.expires_at.isoformat(),
+        "activated_at": lic.activated_at.isoformat(),
+    }
+
+
+@billing_router.post("/license/activate")
+async def activate_license(
+    body: LicenseActivateRequest,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    try:
+        lic = await activate_station_license(db, body.license_key, activated_by=str(user.get("sub") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "activated": True,
+        "station_name": lic.station_name,
+        "district": lic.district,
+        "plan_tier": lic.plan_tier,
+        "max_officers": lic.max_officers,
+        "expires_at": lic.expires_at.isoformat(),
     }
 
 
