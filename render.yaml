@@ -29,6 +29,7 @@ services:
         sync: false
       - key: LICENSE_SIGNING_SECRET
         sync: false
+      # Include https://digital-diary-demo-2dk.pages.dev in CORS_ORIGINS on Render
       - key: CORS_ORIGINS
         sync: false
       - key: STORAGE_BACKEND
@@ -39,15 +40,11 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         value: case-files
-      - key: AI_PROVIDER
-        value: auto
-      - key: GEMINI_MODEL
-        value: gemini-3.8-flash
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-5.5
-      - key: OPENAI_API_KEY
-        sync: false
+      - key: OLLAMA_HOST
+        value: http://localhost:11434
+      - key: OLLAMA_MODEL
+        value: llama3.1:8b
+      - key: OLLAMA_VISION_MODEL
+        value: minicpm-v:latest
       - key: BILLING_ENFORCED
         value: "false"

@@ -15,7 +15,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Deployment Mode: STATION_OFFLINE (air-gapped / local Ollama only) | DEMO_CLOUD (Render + Gemini/OpenAI)
+    # Deployment Mode:
+    # - STATION_OFFLINE: Air-gapped / local SQLite or Postgres + local Ollama + deterministic rule engine
+    # - DEMO_CLOUD: Render + Supabase + optional Ollama / instant deterministic rule engine (zero 3rd-party cloud AI)
     DEPLOYMENT_MODE: str = "STATION_OFFLINE"
     APP_VERSION: str = "2.0.0"
     RULE_PACK_VERSION: str = "wbp-bnss-2026.1"
@@ -36,23 +38,18 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_STORAGE_BUCKET: str = "case-files"
 
-    # Local Offline AI (Ollama)
+    # Local / Self-Hosted AI (Ollama + Deterministic Rule Engine)
     OLLAMA_HOST: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "llama3.1:8b"
     OLLAMA_VISION_MODEL: str = "minicpm-v:latest"
+    OLLAMA_KEEP_ALIVE: str = "30m"
+    OLLAMA_TIMEOUT_SECONDS: float = 45.0
 
     # Auth & Offline Station Licensing
     JWT_SECRET_KEY: str = ""
     LICENSE_SIGNING_SECRET: str = ""
     ADMIN_API_KEY: str = ""
     TELEMETRY_ENABLED: bool = True
-
-    # Cloud AI (only permitted when DEPLOYMENT_MODE=DEMO_CLOUD)
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.8-flash"
-    AI_PROVIDER: str = "auto"  # auto | openai | ollama
-    OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-5.5"
 
     # Razorpay (DEMO_CLOUD / online SaaS) & Offline Licensing
     RAZORPAY_KEY_ID: str = ""

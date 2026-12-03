@@ -219,7 +219,7 @@ Respond ONLY with JSON:
   "compact_exemplar": "condensed clean template/excerpt (max 1800 chars)"
 }}"""
 
-    # Strictly use local Ollama in STATION_OFFLINE; allow Ollama-first in DEMO_CLOUD too
+    # Try Ollama first; if unreachable, fall back immediately to heuristic pattern extraction
     ollama_res = await ollama_client.chat_json(
         messages=[{"role": "user", "content": prompt}],
         model=cfg["ollama_model"],
@@ -228,28 +228,6 @@ Respond ONLY with JSON:
     if ollama_res and isinstance(ollama_res.get("suggested_rules"), list):
         distilled = ollama_res
         execution_mode = "ollama"
-    elif settings.DEPLOYMENT_MODE.upper() == "DEMO_CLOUD" and (settings.GEMINI_API_KEY or settings.OPENAI_API_KEY):
-        try:
-            from services.ai_provider import generate_text_sync_with_fallback
-            from fastapi.concurrency import run_in_threadpool
-
-            def _gem_call() -> str:
-                from google import genai
-                client = genai.Client(api_key=settings.GEMINI_API_KEY)
-                resp = client.models.generate_content(
-                    model=settings.GEMINI_MODEL,
-                    contents=prompt,
-                    config={"response_mime_type": "application/json"},
-                )
-                return resp.text or "{}"
-
-            raw_ai, used_prov = await run_in_threadpool(generate_text_sync_with_fallback, _gem_call, prompt)
-            parsed_ai = json.loads(raw_ai)
-            if isinstance(parsed_ai.get("suggested_rules"), list):
-                distilled = parsed_ai
-                execution_mode = used_prov
-        except Exception:
-            distilled = None
 
     if not distilled:
         distilled = _heuristic_distill_patterns(skill_key, extracted_text)

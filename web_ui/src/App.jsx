@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import AuthScreen from "./pages/AuthScreen";
 import Dashboard from "./pages/Dashboard";
-import FirScanner from "./pages/FirScanner";
-import CaseWorkspace from "./pages/CaseWorkspace";
-import TrainingStudio from "./pages/TrainingStudio";
-import SettingsPage from "./pages/SettingsPage";
 import { api, clearAuthSession, getStoredToken, getStoredUser } from "./api";
+
+const FirScanner = lazy(() => import("./pages/FirScanner"));
+const CaseWorkspace = lazy(() => import("./pages/CaseWorkspace"));
+const TrainingStudio = lazy(() => import("./pages/TrainingStudio"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 
 export default function App() {
   const [sysInfo, setSysInfo] = useState({ deployment_mode: "STATION_OFFLINE", app_version: "2.0.0" });
@@ -124,45 +125,53 @@ export default function App() {
       />
 
       <main className="flex-1 min-w-0 p-6 lg:p-8 overflow-y-auto">
-        {view === "dashboard" && (
-          <Dashboard
-            data={dashboardData}
-            loading={loading}
-            onRefresh={refreshGlobal}
-            onOpenCase={(id) => {
-              setActiveCaseId(id);
-              setView("case");
-            }}
-            onNavigate={(target, skillKey = null) => {
-              if (skillKey) setTrainingSkill(skillKey);
-              setView(target);
-            }}
-            onCreateDemoCase={handleCreateDemoCase}
-          />
-        )}
-        {view === "scan-fir" && (
-          <FirScanner
-            defaultSettings={settings}
-            user={user}
-            onCaseCreated={(id) => {
-              refreshGlobal();
-              setActiveCaseId(id);
-              setView("case");
-            }}
-          />
-        )}
-        {view === "case" && activeCaseId && (
-          <CaseWorkspace
-            caseId={activeCaseId}
-            onBack={() => {
-              refreshGlobal();
-              setView("dashboard");
-            }}
-            onGlobalRefresh={refreshGlobal}
-          />
-        )}
-        {view === "training" && <TrainingStudio initialSkill={trainingSkill} />}
-        {view === "settings" && <SettingsPage onSettingsUpdated={refreshGlobal} />}
+        <Suspense
+          fallback={
+            <div className="max-w-4xl mx-auto py-16 text-center text-sm text-slate-500">
+              Loading module...
+            </div>
+          }
+        >
+          {view === "dashboard" && (
+            <Dashboard
+              data={dashboardData}
+              loading={loading}
+              onRefresh={refreshGlobal}
+              onOpenCase={(id) => {
+                setActiveCaseId(id);
+                setView("case");
+              }}
+              onNavigate={(target, skillKey = null) => {
+                if (skillKey) setTrainingSkill(skillKey);
+                setView(target);
+              }}
+              onCreateDemoCase={handleCreateDemoCase}
+            />
+          )}
+          {view === "scan-fir" && (
+            <FirScanner
+              defaultSettings={settings}
+              user={user}
+              onCaseCreated={(id) => {
+                refreshGlobal();
+                setActiveCaseId(id);
+                setView("case");
+              }}
+            />
+          )}
+          {view === "case" && activeCaseId && (
+            <CaseWorkspace
+              caseId={activeCaseId}
+              onBack={() => {
+                refreshGlobal();
+                setView("dashboard");
+              }}
+              onGlobalRefresh={refreshGlobal}
+            />
+          )}
+          {view === "training" && <TrainingStudio initialSkill={trainingSkill} />}
+          {view === "settings" && <SettingsPage onSettingsUpdated={refreshGlobal} />}
+        </Suspense>
       </main>
     </div>
   );

@@ -4,7 +4,6 @@ import time
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,11 +84,10 @@ async def _run_ai_json(
     cfg: Dict[str, str],
 ) -> tuple[Optional[Dict[str, Any]], str, str]:
     """
-    Mode-aware AI router:
-    - STATION_OFFLINE: Strictly tries local Ollama ONLY; NEVER contacts Gemini/OpenAI.
-    - DEMO_CLOUD: Tries Ollama if reachable, else Gemini/OpenAI via ai_provider.
+    100% Ollama + Deterministic Rule Engine router (zero 3rd-party cloud AI).
+    Tries configured Ollama host/model first and fails over immediately to the
+    offline deterministic rule engine if Ollama is not running.
     """
-    mode = (settings.DEPLOYMENT_MODE or "STATION_OFFLINE").strip().upper()
     ai_json = await ollama_client.chat_json(
         messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
         model=cfg["ollama_model"],
@@ -97,30 +95,6 @@ async def _run_ai_json(
     )
     if ai_json:
         return ai_json, "ollama", cfg["ollama_model"]
-
-    if mode == "DEMO_CLOUD" and (settings.GEMINI_API_KEY or settings.OPENAI_API_KEY):
-        try:
-            from services.ai_provider import generate_text_sync_with_fallback
-            combined_prompt = f"{sys_prompt}\n\n{user_prompt}"
-
-            def _gem_call() -> str:
-                from google import genai
-                client = genai.Client(api_key=settings.GEMINI_API_KEY)
-                resp = client.models.generate_content(
-                    model=settings.GEMINI_MODEL,
-                    contents=combined_prompt,
-                    config={"response_mime_type": "application/json"},
-                )
-                return resp.text or "{}"
-
-            raw_out, provider = await run_in_threadpool(generate_text_sync_with_fallback, _gem_call, combined_prompt)
-            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_out.strip(), flags=re.IGNORECASE)
-            parsed = json.loads(cleaned)
-            if isinstance(parsed, dict):
-                model_name = settings.GEMINI_MODEL if provider == "gemini" else settings.OPENAI_MODEL
-                return parsed, provider, model_name
-        except Exception:
-            pass
 
     return None, "rule_engine", "deterministic-rule-engine"
 

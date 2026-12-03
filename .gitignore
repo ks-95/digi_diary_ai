@@ -38,6 +38,7 @@ frontend/.flutter-plugins-dependencies
 # React Web UI build & dependencies
 web_ui/node_modules/
 web_ui/dist/
+web_ui/cloudflare_pages_dist/
 src/web_ui_dist/
 
 # Android / iOS local signing and build state

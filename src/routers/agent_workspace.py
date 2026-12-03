@@ -794,9 +794,13 @@ async def update_settings_agent(
 
 
 @agent_workspace_router.get("/ollama/status")
-async def ollama_status_agent(db: AsyncSession = Depends(get_db), user: dict = Depends(get_current_user)):
+async def ollama_status_agent(
+    force: bool = True,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
     cfg = await get_runtime_settings(db)
-    status = await ollama_client.check_health(cfg["ollama_host"])
+    status = await ollama_client.check_health(cfg["ollama_host"], force=force)
     return {
         **status,
         "configured_model": cfg["ollama_model"],

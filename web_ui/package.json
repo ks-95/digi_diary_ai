@@ -1,11 +1,12 @@
 {
-  "name": "cyber-bro-web-ui",
+  "name": "digital-case-diary-web",
   "private": true,
   "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:pages": "vite build --outDir cloudflare_pages_dist",
     "preview": "vite preview"
   },
   "dependencies": {

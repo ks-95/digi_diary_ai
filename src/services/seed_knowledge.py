@@ -295,15 +295,18 @@ DEFAULT_SETTINGS = {
 
 async def seed_initial_knowledge(db: AsyncSession) -> None:
     """Idempotently seed default settings, 7-skill rules, and anonymized exemplars."""
+    dirty = False
+    existing_keys = set((await db.execute(select(AppSetting.key))).scalars().all())
     for k, v in DEFAULT_SETTINGS.items():
-        existing = await db.get(AppSetting, k)
-        if not existing:
+        if k not in existing_keys:
             db.add(AppSetting(key=k, value=v))
+            dirty = True
 
     rule_count = (await db.execute(select(LearnedRule.rule_id).limit(1))).first()
     if not rule_count:
         for r in SEED_RULES:
             db.add(LearnedRule(**r, is_active=True))
+        dirty = True
 
     ex_count = (await db.execute(select(TrainingExample.example_id).limit(1))).first()
     if not ex_count:
@@ -320,5 +323,7 @@ async def seed_initial_knowledge(db: AsyncSession) -> None:
                     is_seed=True,
                 )
             )
+        dirty = True
 
-    await db.commit()
+    if dirty:
+        await db.commit()

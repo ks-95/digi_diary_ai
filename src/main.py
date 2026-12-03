@@ -10,8 +10,9 @@ if os.path.exists(MSYS2_BIN):
         os.add_dll_directory(MSYS2_BIN)
     os.environ["PATH"] = MSYS2_BIN + os.pathsep + os.environ.get("PATH", "")
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -29,7 +30,7 @@ from routers.chargesheet import chargesheet_router
 from routers.diaries import diaries_router
 from routers.moe import moe_router
 from routers.training import training_router
-from services.ai_provider import close_ai_provider_clients
+from services.ollama_client import ollama_client
 from services.seed_knowledge import seed_initial_knowledge
 from utils.db import AsyncSessionLocal, Base, engine
 from utils.security import get_current_user
@@ -47,6 +48,19 @@ WEB_UI_DIST = next((p for p in WEB_DIST_CANDIDATES if (p / "index.html").is_file
 async def _init_database():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        for idx_stmt in (
+            "CREATE INDEX IF NOT EXISTS ix_cases_owner_id ON cases (owner_id);",
+            "CREATE INDEX IF NOT EXISTS ix_case_diaries_case_num ON case_diaries (case_id, diary_number);",
+            "CREATE INDEX IF NOT EXISTS ix_seizure_records_case_id ON seizure_records (case_id);",
+            "CREATE INDEX IF NOT EXISTS ix_statement_records_case_id ON statement_records (case_id);",
+            "CREATE INDEX IF NOT EXISTS ix_learned_rules_skill_active ON learned_rules (skill_key, is_active);",
+            "CREATE INDEX IF NOT EXISTS ix_training_examples_skill ON training_examples (skill_key);",
+            "CREATE INDEX IF NOT EXISTS ix_telemetry_created_at ON agent_telemetry_events (created_at);",
+        ):
+            try:
+                await conn.execute(text(idx_stmt))
+            except Exception:
+                pass
         if not settings.DB_CONNECTION.startswith("sqlite"):
             try:
                 await conn.execute(text("ALTER TABLE cases ADD COLUMN IF NOT EXISTS complaint_date DATE;"))
@@ -116,7 +130,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await close_ai_provider_clients()
+        await ollama_client.close()
         await engine.dispose()
 
 
@@ -126,6 +140,17 @@ app = FastAPI(
     version=settings.APP_VERSION,
     lifespan=lifespan,
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def add_static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -181,14 +206,14 @@ if WEB_UI_DIST is not None:
 
     @app.get("/", include_in_schema=False)
     async def serve_web_root():
-        return FileResponse(str(WEB_UI_DIST / "index.html"))
+        return FileResponse(str(WEB_UI_DIST / "index.html"), headers={"Cache-Control": "no-cache"})
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_web_spa(full_path: str):
         candidate = WEB_UI_DIST / full_path
         if full_path and candidate.is_file():
             return FileResponse(str(candidate))
-        return FileResponse(str(WEB_UI_DIST / "index.html"))
+        return FileResponse(str(WEB_UI_DIST / "index.html"), headers={"Cache-Control": "no-cache"})
 else:
     @app.get("/", tags=["System"])
     async def root():

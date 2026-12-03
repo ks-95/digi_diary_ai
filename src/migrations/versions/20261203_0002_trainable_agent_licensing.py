@@ -46,6 +46,18 @@ def upgrade():
         for stmt in statements:
             op.execute(stmt)
 
+    index_statements = (
+        "CREATE INDEX IF NOT EXISTS ix_cases_owner_id ON cases (owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_case_diaries_case_num ON case_diaries (case_id, diary_number)",
+        "CREATE INDEX IF NOT EXISTS ix_seizure_records_case_id ON seizure_records (case_id)",
+        "CREATE INDEX IF NOT EXISTS ix_statement_records_case_id ON statement_records (case_id)",
+        "CREATE INDEX IF NOT EXISTS ix_learned_rules_skill_active ON learned_rules (skill_key, is_active)",
+        "CREATE INDEX IF NOT EXISTS ix_training_examples_skill ON training_examples (skill_key)",
+        "CREATE INDEX IF NOT EXISTS ix_telemetry_created_at ON agent_telemetry_events (created_at)",
+    )
+    for idx_stmt in index_statements:
+        op.execute(idx_stmt)
+
 
 def downgrade():
     pass

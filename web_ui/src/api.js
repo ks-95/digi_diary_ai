@@ -1,3 +1,11 @@
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
+function apiUrl(path) {
+  if (!path) return API_BASE || "/";
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 const TOKEN_KEY = "dd_auth_token";
 const USER_KEY = "dd_auth_user";
 
@@ -26,7 +34,7 @@ export function clearAuthSession() {
 export function authDownloadUrl(path) {
   const token = getStoredToken();
   const sep = path.includes("?") ? "&" : "?";
-  return `${path}${sep}token=${encodeURIComponent(token)}`;
+  return apiUrl(`${path}${sep}token=${encodeURIComponent(token)}`);
 }
 
 async function request(path, options = {}) {
@@ -35,7 +43,7 @@ async function request(path, options = {}) {
   if (token && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(apiUrl(path), { ...options, headers });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {
