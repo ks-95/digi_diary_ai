@@ -32,9 +32,22 @@ export default function CaseWorkspace({ caseId, onBack, onGlobalRefresh }) {
 
   const [showNextCdModal, setShowNextCdModal] = useState(false);
   const [nextCdNotes, setNextCdNotes] = useState("");
-  const [nextCdFile, setNextCdFile] = useState(null);
+  const [nextCdFiles, setNextCdFiles] = useState([]);
   const [nextCdDate, setNextCdDate] = useState("");
+  const [nextCdTime, setNextCdTime] = useState("");
+  const [nextCdCloseTime, setNextCdCloseTime] = useState("");
+  const [nextCdPlace, setNextCdPlace] = useState("");
+  const [nextCdTargetMode, setNextCdTargetMode] = useState("auto");
   const [draftingCd, setDraftingCd] = useState(false);
+
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualMode, setManualMode] = useState("same_day_append");
+  const [manualDate, setManualDate] = useState("");
+  const [manualPlace, setManualPlace] = useState("");
+  const [manualClosingTime, setManualClosingTime] = useState("");
+  const [manualRows, setManualRows] = useState([
+    { time: "15:45 hrs", place: "", synopsis: "", particulars: "", attachment: "" },
+  ]);
 
   const [showNilModal, setShowNilModal] = useState(false);
   const [nilScenario, setNilScenario] = useState("AWAITING_REPORTS");
@@ -121,16 +134,61 @@ export default function CaseWorkspace({ caseId, onBack, onGlobalRefresh }) {
     try {
       const fd = new FormData();
       fd.append("raw_notes", nextCdNotes);
+      fd.append("target_mode", nextCdTargetMode);
       if (nextCdDate) fd.append("entry_date", nextCdDate);
-      if (nextCdFile) fd.append("file", nextCdFile);
+      if (nextCdTime) fd.append("entry_time", nextCdTime);
+      if (nextCdCloseTime) fd.append("closing_time", nextCdCloseTime);
+      if (nextCdPlace) fd.append("place_of_entry", nextCdPlace);
+      for (const f of nextCdFiles) {
+        fd.append("files", f);
+      }
       const created = await api.generateNextCd(caseId, fd);
       setShowNextCdModal(false);
       setNextCdNotes("");
-      setNextCdFile(null);
+      setNextCdFiles([]);
       setNextCdDate("");
+      setNextCdTime("");
+      setNextCdCloseTime("");
+      setNextCdPlace("");
+      setNextCdTargetMode("auto");
       await loadWorkspace(false);
       setSelectedDiaryId(created.diary_id);
-      notify(`Drafted Case Diary No. ${created.cd_number_roman} linked to prior CD.`);
+      const verb = created.merge_action === "appended_same_day" ? "Appended to" : "Drafted";
+      const docInfo = created.docs_processed > 0 ? ` (${created.docs_processed} document(s) processed)` : "";
+      notify(`${verb} Case Diary No. ${created.cd_number_roman}${docInfo}.`);
+      if (onGlobalRefresh) onGlobalRefresh();
+    } finally {
+      setDraftingCd(false);
+    }
+  };
+
+  const handleSaveManualDiary = async (e) => {
+    e.preventDefault();
+    setDraftingCd(true);
+    try {
+      const cleanRows = manualRows.filter((r) => r.synopsis.trim() && r.particulars.trim());
+      if (cleanRows.length === 0) return;
+      const saved = await api.createManualDiary(caseId, {
+        mode: manualMode,
+        target_diary_id: manualMode === "same_day_append" ? activeDiary?.diary_id || null : null,
+        entry_date: manualDate || null,
+        place_of_entry: manualPlace || caseObj?.police_station || null,
+        closing_time: manualClosingTime || null,
+        entries: cleanRows.map((r) => ({
+          ...r,
+          place: r.place || manualPlace || caseObj?.police_station || "Police Station",
+        })),
+      });
+      setShowManualModal(false);
+      setManualRows([{ time: "15:45 hrs", place: "", synopsis: "", particulars: "", attachment: "" }]);
+      setManualClosingTime("");
+      await loadWorkspace(false);
+      setSelectedDiaryId(saved.diary_id);
+      notify(
+        saved.merge_action === "appended_same_day"
+          ? `Appended manual entry to CD No. ${saved.cd_number_roman}.`
+          : `Created Manual Case Diary No. ${saved.cd_number_roman}.`
+      );
       if (onGlobalRefresh) onGlobalRefresh();
     } finally {
       setDraftingCd(false);
@@ -401,7 +459,17 @@ export default function CaseWorkspace({ caseId, onBack, onGlobalRefresh }) {
               ) : (
                 <>
                   <button onClick={() => setShowNextCdModal(true)} className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">
-                    <FilePlus2 className="w-4 h-4" /> Add Next CD (Doc / Notes)
+                    <FilePlus2 className="w-4 h-4" /> AI Diary Entry (Bulk / Docs)
+                  </button>
+                  <button
+                    onClick={() => {
+                      setManualPlace(caseObj?.police_station || "");
+                      setManualDate(activeDiary?.entry_date || "");
+                      setShowManualModal(true);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                  >
+                    <Plus className="w-4 h-4 text-blue-600" /> Manual Diary Entry
                   </button>
                   <button onClick={() => setShowNilModal(true)} className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100">
                     <PauseCircle className="w-4 h-4 text-amber-600" /> Add Nil / Routine CD
@@ -532,18 +600,139 @@ export default function CaseWorkspace({ caseId, onBack, onGlobalRefresh }) {
 
       {showNextCdModal && (
         <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleGenerateNextCd} className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-slate-900">Skill #3 — Add Next Case Diary (Auto CD No.)</h3>
-            <label className="flex items-center gap-2 border-2 border-dashed border-slate-300 rounded-xl p-3 cursor-pointer text-xs text-slate-700 hover:border-blue-500">
-              <UploadCloud className="w-5 h-5 text-blue-600" />
-              <span>{nextCdFile ? nextCdFile.name : "Attach Investigation Document (PDF / DOCX / TXT / Image)"}</span>
-              <input type="file" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" className="hidden" onChange={(e) => setNextCdFile(e.target.files?.[0] || null)} />
+          <form onSubmit={handleGenerateNextCd} className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">AI Case Diary Entry — Single or Bulk Documents / ZIP</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Upload notices u/s 94 BNSS, prayers, court orders, statements, or a .zip bundle. Same-day entries append to the same CD No. (next Sl No.); new dates automatically create the next CD No. with RI.
+              </p>
+            </div>
+            <label className="flex flex-col items-center justify-center gap-1.5 border-2 border-dashed border-slate-300 rounded-xl p-4 cursor-pointer text-xs text-slate-700 hover:border-blue-500 bg-slate-50/70">
+              <UploadCloud className="w-6 h-6 text-blue-600" />
+              <span className="font-semibold">
+                {nextCdFiles.length > 0
+                  ? `${nextCdFiles.length} file(s) selected`
+                  : "Click to select 1 or multiple PDFs / Images / DOCX / TXT or a .zip archive"}
+              </span>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.zip"
+                className="hidden"
+                onChange={(e) => setNextCdFiles(Array.from(e.target.files || []))}
+              />
             </label>
-            <input type="date" value={nextCdDate} onChange={(e) => setNextCdDate(e.target.value)} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200" />
-            <textarea rows={5} value={nextCdNotes} onChange={(e) => setNextCdNotes(e.target.value)} placeholder="Enter today's investigation steps, court orders, bank notices, or findings..." className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200" />
+            {nextCdFiles.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {nextCdFiles.map((f, i) => (
+                  <span key={i} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 text-[11px] font-medium">
+                    {f.name}
+                    <button
+                      type="button"
+                      onClick={() => setNextCdFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="text-blue-500 hover:text-red-600 font-bold"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-600 mb-1">Same-Day vs. New-Day Continuity Mode</label>
+                <select value={nextCdTargetMode} onChange={(e) => setNextCdTargetMode(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold">
+                  <option value="auto">Auto-Detect (Same Date → Same CD Next Sl No. | New Date → Next CD No.)</option>
+                  <option value="same_day_append">Append to Current CD (Same Day, Next Sl No.)</option>
+                  <option value="new_cd">Force Start New Case Diary (Next CD No., Sl No. I)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">CD Date (auto-read from docs if blank)</label>
+                <input type="date" value={nextCdDate} onChange={(e) => setNextCdDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Place of Entry (optional)</label>
+                <input value={nextCdPlace} onChange={(e) => setNextCdPlace(e.target.value)} placeholder={caseObj.police_station} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Hours of Entry (e.g. 15:45 hrs)</label>
+                <input value={nextCdTime} onChange={(e) => setNextCdTime(e.target.value)} placeholder="Auto from doc email/time" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Closing Time (optional)</label>
+                <input value={nextCdCloseTime} onChange={(e) => setNextCdCloseTime(e.target.value)} placeholder="e.g. 23:30 hrs" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+            </div>
+            <textarea rows={4} value={nextCdNotes} onChange={(e) => setNextCdNotes(e.target.value)} placeholder="Optional manual notes, prayer summary, statement gist, or investigation findings..." className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200" />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowNextCdModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancel</button>
-              <button type="submit" disabled={draftingCd} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">{draftingCd ? "Drafting..." : "Generate & Save CD"}</button>
+              <button type="submit" disabled={draftingCd} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">{draftingCd ? "Processing..." : "Generate & Update CD"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showManualModal && (
+        <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveManualDiary} className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Manual Case Diary Entry (PRB Form 43)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Write your own exact entry. Choose Same-Day Append to add Sl No. II, III... inside the current CD, or New Day to start the next CD No. with RI.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="sm:col-span-3">
+                <select value={manualMode} onChange={(e) => setManualMode(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold">
+                  <option value="same_day_append">Append to Current CD ({activeDiary ? `CD No. ${activeDiary.cd_number_roman}` : "Latest"}) — Same Day, Next Sl No.</option>
+                  <option value="new_cd">Start New Day Case Diary — Next CD No., Sl No. I (RI)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">CD Date</label>
+                <input type="date" value={manualDate} onChange={(e) => setManualDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Default Place</label>
+                <input value={manualPlace} onChange={(e) => setManualPlace(e.target.value)} placeholder={caseObj.police_station} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Closing Time</label>
+                <input value={manualClosingTime} onChange={(e) => setManualClosingTime(e.target.value)} placeholder="e.g. 16:30 hrs" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {manualRows.map((row, idx) => (
+                <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs">
+                  <div className="flex items-center justify-between font-bold text-slate-700">
+                    <span>Entry #{idx + 1}</span>
+                    {manualRows.length > 1 && (
+                      <button type="button" onClick={() => setManualRows((prev) => prev.filter((_, i) => i !== idx))} className="text-red-600">Remove</button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input required value={row.time} onChange={(e) => { const next = [...manualRows]; next[idx].time = e.target.value; setManualRows(next); }} placeholder="15:45 hrs *" className="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                    <input value={row.place} onChange={(e) => { const next = [...manualRows]; next[idx].place = e.target.value; setManualRows(next); }} placeholder="Place (defaults to PS)" className="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                    <input value={row.attachment} onChange={(e) => { const next = [...manualRows]; next[idx].attachment = e.target.value; setManualRows(next); }} placeholder="Attachment (optional)" className="px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                  </div>
+                  <input required value={row.synopsis} onChange={(e) => { const next = [...manualRows]; next[idx].synopsis = e.target.value; setManualRows(next); }} placeholder="Synopsis of entry * (e.g. Recorded statement of complainant)" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold" />
+                  <textarea required rows={3} value={row.particulars} onChange={(e) => { const next = [...manualRows]; next[idx].particulars = e.target.value; setManualRows(next); }} placeholder="PARTICULARS OF ENQUIRY * (e.g. By this time examined...)" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setManualRows((prev) => [...prev, { time: "16:15 hrs", place: "", synopsis: "", particulars: "", attachment: "" }])}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Another Same-Day Row
+              </button>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowManualModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancel</button>
+              <button type="submit" disabled={draftingCd} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">{draftingCd ? "Saving..." : "Save Manual Diary"}</button>
             </div>
           </form>
         </div>

@@ -78,10 +78,10 @@ def build_case_diary_docx(case: Case, diaries: List[CaseDiary], output_dir: Path
 
         r2 = table.rows[2]
         r2.cells[1].merge(r2.cells[2])
-        secs = ", ".join(diary.sections_snapshot or case.offense_sections or [])
+        secs = "/".join(diary.sections_snapshot or case.offense_sections or [])
         _set_cell_text(r2.cells[0], f"FIR No. {case.fir_number}", bold=True, size=9)
         _set_cell_text(r2.cells[1], f"Date: {fir_dt}", bold=True, size=9)
-        _set_cell_text(r2.cells[3], f"Section: {secs}", bold=True, size=9)
+        _set_cell_text(r2.cells[3], f"Section- {secs}", bold=True, size=9)
 
         r3 = table.rows[3]
         r3.cells[0].merge(r3.cells[3])

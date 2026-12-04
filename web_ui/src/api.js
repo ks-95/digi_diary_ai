@@ -136,6 +136,12 @@ export const api = {
     }),
   generateNextCd: (caseId, formData) =>
     request(`/api/cases/${caseId}/diaries/generate-next`, { method: "POST", body: formData }),
+  createManualDiary: (caseId, data) =>
+    request(`/api/cases/${caseId}/diaries/manual`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
   generateNilCd: (caseId, data) =>
     request(`/api/cases/${caseId}/diaries/generate-nil`, {
       method: "POST",

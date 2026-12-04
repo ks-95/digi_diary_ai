@@ -24,6 +24,10 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
     legal_code: defaultSettings?.default_legal_code || "BNSS_2023",
     gde_reference: "",
     place_of_occurrence: "Cyber space",
+    date_of_occurrence: "",
+    date_of_report: "",
+    reporting_officer: "",
+    is_suo_moto: false,
     complainant_name: "",
     complainant_father: "",
     complainant_phone: "",
@@ -54,6 +58,7 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
       const res = await api.scanFir(fd);
       const ex = res.extracted || {};
       const fin = ex.financial_artifacts || {};
+      const fp = ex.fir_particulars || {};
       setTrace(res.agent_trace);
       setKeyPoints(ex.key_points || []);
       setForm((prev) => ({
@@ -68,6 +73,10 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
         legal_code: ex.legal_code || prev.legal_code,
         gde_reference: ex.gde_reference || "",
         place_of_occurrence: ex.place_of_occurrence || prev.place_of_occurrence,
+        date_of_occurrence: fp.date_of_occurrence || prev.date_of_occurrence,
+        date_of_report: fp.date_of_report || prev.date_of_report,
+        reporting_officer: fp.reporting_officer || ex.oc_name || prev.reporting_officer,
+        is_suo_moto: Boolean(fp.is_suo_moto),
         complainant_name: ex.complainant_name || "",
         complainant_father: ex.complainant_father || ex.complainant_father_name || "",
         complainant_phone: ex.complainant_phone || "",
@@ -124,7 +133,13 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
         },
         complaint_summary: form.complaint_summary,
         io_name: form.io_name,
-        oc_name: form.oc_name || null,
+        oc_name: form.reporting_officer || form.oc_name || null,
+        fir_particulars: {
+          date_of_occurrence: form.date_of_occurrence || null,
+          date_of_report: form.date_of_report || null,
+          reporting_officer: form.reporting_officer || form.oc_name || null,
+          is_suo_moto: form.is_suo_moto,
+        },
         auto_draft_first_cd: autoDraftCd1,
       });
       onCaseCreated(res.case.case_id);
@@ -232,6 +247,21 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
             <input value={form.gde_reference} onChange={(e) => setForm({ ...form, gde_reference: e.target.value })} placeholder="GDE No. 0021" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
           </div>
           <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">P.O. (Place of Occurrence)</label>
+            <input value={form.place_of_occurrence} onChange={(e) => setForm({ ...form, place_of_occurrence: e.target.value })} placeholder="Cyber Space / Spot" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">D.O. (Date/Period of Occurrence)</label>
+            <input value={form.date_of_occurrence} onChange={(e) => setForm({ ...form, date_of_occurrence: e.target.value })} placeholder="01.01.2026 to 19.08.2026" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">D.R. & R.O. (Report Date & Recording Officer)</label>
+            <div className="flex gap-2">
+              <input value={form.date_of_report} onChange={(e) => setForm({ ...form, date_of_report: e.target.value })} placeholder="19.08.2026 at 10:40 hrs" className="w-1/2 px-3 py-2 text-sm rounded-xl border border-slate-200" />
+              <input value={form.reporting_officer} onChange={(e) => setForm({ ...form, reporting_officer: e.target.value })} placeholder="R.O. / O.C. Name" className="w-1/2 px-3 py-2 text-sm rounded-xl border border-slate-200" />
+            </div>
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Complainant Name *</label>
             <input required value={form.complainant_name} onChange={(e) => setForm({ ...form, complainant_name: e.target.value })} className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
           </div>
@@ -276,6 +306,10 @@ export default function FirScanner({ defaultSettings, user, onCaseCreated }) {
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-100">
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+            <input type="checkbox" checked={form.is_suo_moto} onChange={(e) => setForm({ ...form, is_suo_moto: e.target.checked })} className="rounded border-slate-300 text-indigo-600" />
+            <span><strong>Suo-Moto FIR</strong> (lodged by Police Officer)</span>
+          </label>
           <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
             <input type="checkbox" checked={autoDraftCd1} onChange={(e) => setAutoDraftCd1(e.target.checked)} className="rounded border-slate-300 text-blue-600" />
             <span>Automatically draft <strong>Case Diary No. I (PRB Form 43)</strong> upon lodging</span>

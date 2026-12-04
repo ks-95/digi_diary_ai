@@ -1,10 +1,18 @@
 import base64
 import io
+import zipfile
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
 
 from docx import Document
 from pypdf import PdfReader
+
+
+_SUPPORTED_UPLOAD_EXTS = {
+    ".txt", ".md", ".csv", ".log", ".json",
+    ".docx", ".pdf",
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp",
+}
 
 
 async def extract_text_from_upload(
@@ -103,3 +111,48 @@ async def extract_text_from_upload(
 
     result["text"] = content_bytes.decode("utf-8", errors="ignore")
     return result
+
+
+async def extract_documents_from_uploads(
+    files: List[Tuple[str, bytes]],
+    ollama_client=None,
+    ollama_host: Optional[str] = None,
+    vision_model: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Parse a batch of uploaded documents and transparently unpack .zip archives
+    (e.g., bulk bank notices, court orders, statements) into ordered document dicts.
+    """
+    expanded: List[Tuple[str, bytes]] = []
+    for fname, raw_bytes in files:
+        if not raw_bytes:
+            continue
+        ext = Path(fname or "upload.txt").suffix.lower()
+        if ext == ".zip":
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                    for info in sorted(zf.infolist(), key=lambda x: x.filename.lower()):
+                        if info.is_dir():
+                            continue
+                        member_name = Path(info.filename).name
+                        if not member_name or member_name.startswith(".") or "__MACOSX" in info.filename:
+                            continue
+                        m_ext = Path(member_name).suffix.lower()
+                        if m_ext in _SUPPORTED_UPLOAD_EXTS:
+                            expanded.append((member_name, zf.read(info.filename)))
+            except zipfile.BadZipFile:
+                continue
+        else:
+            expanded.append((fname or "document.txt", raw_bytes))
+
+    results: List[Dict[str, Any]] = []
+    for fname, raw_bytes in expanded:
+        parsed = await extract_text_from_upload(
+            filename=fname,
+            content_bytes=raw_bytes,
+            ollama_client=ollama_client,
+            ollama_host=ollama_host,
+            vision_model=vision_model,
+        )
+        results.append(parsed)
+    return results

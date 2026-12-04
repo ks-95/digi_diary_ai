@@ -20,12 +20,12 @@ from services.agent_doc_generator import (
     build_wbp39_chargesheet_docx,
 )
 from services.agent_engine import _custody_snapshots, case_diary_agent
-from services.document_parser import extract_text_from_upload
+from services.document_parser import extract_documents_from_uploads, extract_text_from_upload
 from services.license_service import get_active_station_license
 from services.ollama_client import ollama_client
 from services.training_engine import get_runtime_settings, get_training_overview
 from utils.db import get_db
-from utils.roman import calculate_sha256, format_indian_date, int_to_roman
+from utils.roman import calculate_sha256, format_indian_date, int_to_roman, normalize_fir_number
 from utils.security import get_current_user
 from utils.settings import settings
 
@@ -53,10 +53,28 @@ class AgentCaseCreate(BaseModel):
     accused_profiles: List[Dict[str, Any]] = Field(default_factory=list)
     witness_registry: List[Dict[str, Any]] = Field(default_factory=list)
     financial_artifacts: Dict[str, Any] = Field(default_factory=dict)
+    fir_particulars: Optional[Dict[str, Any]] = None
     complaint_summary: Optional[str] = None
     io_name: str = "SI Investigation Officer"
     oc_name: Optional[str] = None
     auto_draft_first_cd: bool = True
+
+
+class ManualDiaryEntryIn(BaseModel):
+    time: str = "12:00 hrs"
+    place: Optional[str] = None
+    synopsis: str
+    particulars: str
+    attachment: Optional[str] = None
+
+
+class ManualDiaryRequest(BaseModel):
+    mode: str = "same_day_append"  # same_day_append | new_cd
+    target_diary_id: Optional[str] = None
+    entry_date: Optional[date] = None
+    place_of_entry: Optional[str] = None
+    closing_time: Optional[str] = None
+    entries: List[ManualDiaryEntryIn]
 
 
 class AgentCaseUpdate(BaseModel):
@@ -401,10 +419,14 @@ async def create_case_agent(
     if existing:
         raise HTTPException(status_code=400, detail="Crime number already exists.")
 
+    fin = dict(body.financial_artifacts or {})
+    if body.fir_particulars:
+        fin["_fir_particulars"] = body.fir_particulars
+
     new_case = Case(
         owner_id=owner_id,
         crime_number=body.crime_number,
-        fir_number=body.fir_number,
+        fir_number=normalize_fir_number(body.fir_number),
         fir_reg_no=body.fir_reg_no,
         complaint_date=_parse_date(body.fir_date) or date.today(),
         fir_time=body.fir_time,
@@ -421,8 +443,8 @@ async def create_case_agent(
         added_sections=body.added_sections,
         accused_profiles=body.accused_profiles,
         witness_registry=body.witness_registry,
-        financial_artifacts=body.financial_artifacts,
-        stolen_property_value=(body.financial_artifacts or {}).get("defrauded_amount"),
+        financial_artifacts=fin,
+        stolen_property_value=fin.get("defrauded_amount"),
         complaint_summary=body.complaint_summary,
         io_name=body.io_name or user.get("name") or "SI Investigation Officer",
         oc_name=body.oc_name,
@@ -493,37 +515,120 @@ async def gen_next_cd(
     case_id: str,
     raw_notes: str = Form(""),
     entry_date: Optional[str] = Form(None),
+    entry_time: Optional[str] = Form(None),
+    closing_time: Optional[str] = Form(None),
     place_of_entry: Optional[str] = Form(None),
+    target_mode: str = Form("auto"),
     file: Optional[UploadFile] = File(None),
+    files: Optional[List[UploadFile]] = File(None),
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
     owner_id = extract_owner_id(user)
     c = await _owned_case(case_id, db, owner_id)
     cfg = await get_runtime_settings(db)
-    doc_text, doc_name = "", ""
-    if file is not None:
-        doc_name = file.filename or "investigation_doc"
-        parsed = await extract_text_from_upload(
-            filename=doc_name,
-            content_bytes=await file.read(),
+
+    upload_pairs: list[tuple[str, bytes]] = []
+    for up in ([file] if file is not None else []) + (files or []):
+        if up is not None:
+            content = await up.read()
+            if content:
+                upload_pairs.append((up.filename or "investigation_doc", content))
+
+    parsed_docs = (
+        await extract_documents_from_uploads(
+            files=upload_pairs,
             ollama_client=ollama_client,
             ollama_host=cfg["ollama_host"],
             vision_model=cfg["ollama_vision_model"],
         )
-        doc_text = parsed.get("text") or ""
-    draft = await case_diary_agent.draft_subsequent_cd(
+        if upload_pairs
+        else []
+    )
+
+    draft = await case_diary_agent.draft_subsequent_cd_batch(
         db=db,
         case=c,
+        documents=parsed_docs,
         raw_notes=raw_notes,
-        uploaded_doc_text=doc_text,
-        uploaded_doc_name=doc_name,
         entry_date=_parse_date(entry_date),
+        entry_time=entry_time,
+        closing_time=closing_time,
         place_of_entry=place_of_entry,
+        target_mode=target_mode,
         owner_id=owner_id,
     )
+
+    if draft.get("append_to_diary_id"):
+        target_diary = await db.get(CaseDiary, uuid.UUID(draft["append_to_diary_id"]))
+        if not target_diary or target_diary.case_id != c.case_id:
+            raise HTTPException(status_code=404, detail="Target diary not found.")
+        target_diary.entries = draft["entries"]
+        target_diary.attachments = draft["attachments"]
+        target_diary.sections_snapshot = draft["sections_snapshot"]
+        target_diary.investigation_summary = f"{target_diary.investigation_summary}\n\n{draft['investigation_summary']}".strip()[:8000]
+        target_diary.action_taken = draft["action_taken"][:1000]
+        target_diary.tech_artifacts_obtained = {**(target_diary.tech_artifacts_obtained or {}), **(draft.get("tech_artifacts_obtained") or {})}
+        target_diary.agent_trace = draft.get("agent_trace") or target_diary.agent_trace
+        target_diary.entry_hash = calculate_sha256(
+            f"{target_diary.case_id}:{target_diary.cd_number_int}:{target_diary.investigation_summary}:{target_diary.action_taken}:{target_diary.prev_hash}"
+        )
+        await db.commit()
+        await db.refresh(target_diary)
+        return {
+            **_serialize_diary(target_diary),
+            "merge_action": "appended_same_day",
+            "docs_processed": draft.get("docs_processed", len(parsed_docs)),
+        }
+
     saved = await _save_diary(c, draft, db)
-    return _serialize_diary(saved)
+    return {
+        **_serialize_diary(saved),
+        "merge_action": "created_new_cd",
+        "docs_processed": draft.get("docs_processed", len(parsed_docs)),
+    }
+
+
+@agent_workspace_router.post("/cases/{case_id}/diaries/manual")
+async def create_manual_diary(
+    case_id: str,
+    body: ManualDiaryRequest,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    owner_id = extract_owner_id(user)
+    c = await _owned_case(case_id, db, owner_id)
+    if not body.entries:
+        raise HTTPException(status_code=400, detail="Provide at least one manual diary entry.")
+
+    draft = await case_diary_agent.build_manual_cd_draft(
+        db=db,
+        case=c,
+        manual_entries=[e.model_dump() for e in body.entries],
+        mode=body.mode,
+        target_diary_id=body.target_diary_id,
+        entry_date=body.entry_date,
+        place_of_entry=body.place_of_entry,
+        closing_time=body.closing_time,
+    )
+
+    if draft.get("append_to_diary_id"):
+        target_diary = await db.get(CaseDiary, uuid.UUID(draft["append_to_diary_id"]))
+        if not target_diary or target_diary.case_id != c.case_id:
+            raise HTTPException(status_code=404, detail="Target diary not found.")
+        target_diary.entries = draft["entries"]
+        target_diary.attachments = draft["attachments"]
+        target_diary.investigation_summary = f"{target_diary.investigation_summary}\n\n{draft['investigation_summary']}".strip()[:8000]
+        target_diary.action_taken = draft["action_taken"][:1000]
+        target_diary.entry_hash = calculate_sha256(
+            f"{target_diary.case_id}:{target_diary.cd_number_int}:{target_diary.investigation_summary}:{target_diary.action_taken}:{target_diary.prev_hash}"
+        )
+        await db.commit()
+        await db.refresh(target_diary)
+        return {**_serialize_diary(target_diary), "merge_action": "appended_same_day"}
+
+    saved = await _save_diary(c, draft, db)
+    return {**_serialize_diary(saved), "merge_action": "created_new_cd"}
 
 
 @agent_workspace_router.post("/cases/{case_id}/diaries/generate-nil")

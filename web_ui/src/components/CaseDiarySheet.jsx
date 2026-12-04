@@ -8,7 +8,25 @@ import {
   BrainCircuit,
   ShieldCheck,
   Check,
+  Plus,
+  Trash2,
 } from "lucide-react";
+
+const toRoman = (num) => {
+  const map = [
+    [100, "C"], [90, "XC"], [50, "L"], [40, "XL"],
+    [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"],
+  ];
+  let n = Math.max(1, num);
+  let out = "";
+  for (const [val, sym] of map) {
+    while (n >= val) {
+      out += sym;
+      n -= val;
+    }
+  }
+  return out;
+};
 import { authDownloadUrl } from "../api";
 import AgentTraceBadge from "./AgentTraceBadge";
 
@@ -41,16 +59,44 @@ export default function CaseDiarySheet({
     );
   };
 
+  const renumberEntries = (list) =>
+    list.map((row, i) => ({ ...row, sl_no: toRoman(i + 1) }));
+
+  const handleAddMiddleRow = () => {
+    setEntries((prev) => {
+      const closeIdx = prev.findIndex(
+        (r) => (r.synopsis || "").trim().toLowerCase() === "closing"
+      );
+      const newRow = {
+        sl_no: "II",
+        time: "14:00 hrs",
+        place: diary.place_of_entry || caseObj?.police_station || "",
+        synopsis: "Investigation entry",
+        particulars: "By this time ",
+      };
+      const updated =
+        closeIdx >= 0
+          ? [...prev.slice(0, closeIdx), newRow, ...prev.slice(closeIdx)]
+          : [...prev, newRow];
+      return renumberEntries(updated);
+    });
+  };
+
+  const handleDeleteRow = (idx) => {
+    setEntries((prev) => renumberEntries(prev.filter((_, i) => i !== idx)));
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
-      const summary = entries
+      const normalized = renumberEntries(entries);
+      const summary = normalized
         .filter((e) => !["ri", "ri+", "closing"].includes((e.synopsis || "").toLowerCase()))
         .map((e) => e.particulars)
         .join(" ")
         .slice(0, 1500);
       await onSaveEdits(diary.diary_id, {
-        entries,
+        entries: normalized,
         investigation_summary: summary || diary.investigation_summary,
       });
       setEditing(false);
@@ -96,14 +142,24 @@ export default function CaseDiarySheet({
 
           {!diary.is_locked && (
             editing ? (
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {saving ? "Saving..." : "Save Edits"}
-              </button>
+              <>
+                <button
+                  onClick={handleAddMiddleRow}
+                  type="button"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold hover:bg-slate-200"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Row
+                </button>
+                <button
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {saving ? "Saving..." : "Save Edits"}
+                </button>
+              </>
             ) : (
               <button
                 onClick={() => setEditing(true)}
@@ -204,7 +260,19 @@ export default function CaseDiarySheet({
               {entries.map((row, idx) => (
                 <tr key={idx} className="align-top">
                   <td className="px-3 py-2.5 border-r border-slate-800 font-semibold">
-                    <div>{row.sl_no}</div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span>{row.sl_no}</span>
+                      {editing && idx > 0 && (row.synopsis || "").trim().toLowerCase() !== "closing" && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRow(idx)}
+                          title="Remove row"
+                          className="text-red-500 hover:text-red-700"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                     {editing ? (
                       <input
                         value={row.time}
